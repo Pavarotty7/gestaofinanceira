@@ -7,9 +7,11 @@ import ReceiptList from './components/ReceiptList';
 import SmartEntry from './components/SmartEntry';
 import EmployeeManager from './components/EmployeeManager';
 import TimesheetManager from './components/TimesheetManager';
+import SummaryReport from './components/SummaryReport';
 import InstallPrompt from './components/InstallPrompt';
 import Login from './components/Login';
-import { LayoutDashboard, ListPlus, FileText, Menu, X, Download, Trash2, Save, Upload, Wifi, WifiOff, Database, Info, Users, CalendarClock, HardDrive, LogOut, Shield, TrendingUp, Sun, Moon } from 'lucide-react';
+import { saveToCloud, loadFromCloud } from './services/firebase';
+import { LayoutDashboard, ListPlus, FileText, Menu, X, Download, Trash2, Save, Upload, Wifi, WifiOff, Database, Info, Users, CalendarClock, HardDrive, LogOut, Shield, TrendingUp, Sun, Moon, PieChart, Cloud, CloudDownload, CloudUpload, Loader2 } from 'lucide-react';
 
 const STORAGE_KEY = 'gestor_notas_db_v1';
 const EMPLOYEE_STORAGE_KEY = 'gestor_notas_employees_v1';
@@ -23,10 +25,11 @@ const App: React.FC = () => {
   const [userRole, setUserRole] = useState<UserRole>('guest');
 
   // App State
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'list' | 'add' | 'employees' | 'timesheet'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'list' | 'add' | 'employees' | 'timesheet' | 'summary'>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [dbStatus, setDbStatus] = useState<'saved' | 'saving'>('saved');
+  const [cloudStatus, setCloudStatus] = useState<'idle' | 'loading'>('idle');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null);
   const [formInitialData, setFormInitialData] = useState<Partial<Receipt> | undefined>(undefined);
@@ -242,12 +245,77 @@ const App: React.FC = () => {
     });
   };
 
+  const deleteTimesheet = (id: string) => {
+    if (userRole === 'guest') return;
+    setTimesheets(prev => prev.filter(t => t.id !== id));
+  };
+
   const updateStartingBalance = (val: number) => {
     if (userRole === 'guest') return;
     setStartingBalance(val);
   };
 
-  // --- BACKUP & DATA MANAGEMENT FEATURES ---
+  // --- CLOUD SYNC FEATURES ---
+
+  const handleCloudUpload = async () => {
+    if (userRole === 'guest') {
+      alert("Apenas Admins podem salvar na nuvem.");
+      return;
+    }
+    if (!navigator.onLine) {
+      alert("Sem conexão com a internet.");
+      return;
+    }
+    
+    if(!window.confirm("ATENÇÃO: Isso irá SUBSTITUIR os dados que estão na nuvem pelos dados que estão neste dispositivo.\n\nDeseja continuar?")) return;
+
+    setCloudStatus('loading');
+    try {
+      const data = {
+        receipts,
+        employees,
+        startingBalance,
+        timesheets,
+        version: 5,
+        updatedAt: new Date().toISOString()
+      };
+      await saveToCloud(data);
+      alert("Dados enviados e salvos na nuvem com sucesso!");
+    } catch (error) {
+      alert("Erro ao salvar na nuvem. Verifique sua conexão e tente novamente.");
+    } finally {
+      setCloudStatus('idle');
+    }
+  };
+
+  const handleCloudDownload = async () => {
+     if (!navigator.onLine) {
+      alert("Sem conexão com a internet.");
+      return;
+    }
+    
+    if(!window.confirm("ATENÇÃO: Isso irá APAGAR os dados deste dispositivo e substituí-los pelos dados da nuvem.\n\nDeseja continuar?")) return;
+
+    setCloudStatus('loading');
+    try {
+      const data = await loadFromCloud();
+      if (data) {
+        if (data.receipts) setReceipts(data.receipts);
+        if (data.employees) setEmployees(data.employees);
+        if (data.startingBalance !== undefined) setStartingBalance(data.startingBalance);
+        if (data.timesheets) setTimesheets(data.timesheets);
+        alert(`Dados baixados com sucesso! Última atualização da nuvem: ${new Date(data.updatedAt || Date.now()).toLocaleString()}`);
+      } else {
+        alert("Nenhum dado encontrado na nuvem para importar.");
+      }
+    } catch (error) {
+      alert("Erro ao baixar da nuvem. Verifique sua conexão.");
+    } finally {
+      setCloudStatus('idle');
+    }
+  };
+
+  // --- LOCAL BACKUP & DATA MANAGEMENT FEATURES ---
 
   const exportBackup = () => {
     const backupData = {
@@ -502,16 +570,48 @@ const App: React.FC = () => {
             <NavItem id="add" label={editingReceipt ? "Editar Nota" : "Nova Nota"} icon={ListPlus} />
           )}
           <NavItem id="list" label="Todas as Notas" icon={FileText} />
+          <NavItem id="summary" label="Relatórios" icon={PieChart} />
           <NavItem id="employees" label="Funcionários" icon={Users} />
           <NavItem id="timesheet" label="Folha de Ponto" icon={CalendarClock} />
         </nav>
 
         <div className="p-4 border-t border-slate-100 dark:border-slate-700 space-y-2 bg-slate-50 dark:bg-slate-800/50">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2 pl-2 flex items-center gap-1">
-            <Database size={12} />
-            Dados & Sistema
+            <Cloud size={12} />
+            Nuvem & Sincronização
           </div>
           
+          <button 
+             onClick={handleCloudUpload}
+             disabled={cloudStatus === 'loading' || isOffline || userRole === 'guest'}
+             className="flex items-center gap-3 w-full px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all rounded-lg text-sm font-medium"
+             title={userRole === 'guest' ? "Desabilitado para convidados" : "Enviar dados atuais para a nuvem (Sobrescrever)"}
+          >
+             <span className="flex items-center justify-center">
+                {cloudStatus === 'loading' ? <Loader2 size={18} className="animate-spin"/> : <CloudUpload size={18} />}
+             </span>
+             Salvar na Nuvem
+          </button>
+          
+          <button 
+             onClick={handleCloudDownload}
+             disabled={cloudStatus === 'loading' || isOffline}
+             className="flex items-center gap-3 w-full px-4 py-2 bg-white dark:bg-slate-700 border border-indigo-200 dark:border-slate-600 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all rounded-lg text-sm font-medium"
+             title="Baixar dados da nuvem para este dispositivo"
+          >
+             <span className="flex items-center justify-center">
+                {cloudStatus === 'loading' ? <Loader2 size={18} className="animate-spin"/> : <CloudDownload size={18} />}
+             </span>
+             Baixar da Nuvem
+          </button>
+
+          <div className="h-px bg-slate-200 dark:bg-slate-700 my-2"></div>
+          
+          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2 pl-2 flex items-center gap-1">
+            <Database size={12} />
+            Dados Locais
+          </div>
+
           <button 
             onClick={exportBackup}
             className="flex items-center gap-3 w-full px-4 py-2 bg-slate-700 dark:bg-slate-600 text-white hover:bg-slate-800 dark:hover:bg-slate-500 transition-all rounded-lg text-sm font-medium"
@@ -529,11 +629,9 @@ const App: React.FC = () => {
             Abrir Backup
           </button>
 
-          <div className="h-px bg-slate-200 dark:bg-slate-700 my-2"></div>
-
           <button 
             onClick={exportToCSV}
-            className="flex items-center gap-3 w-full px-4 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-600 transition-all rounded-lg text-sm"
+            className="flex items-center gap-3 w-full px-4 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-600 transition-all rounded-lg text-sm mt-2"
           >
             <span className="flex items-center justify-center"><Download size={18} /></span>
             Exportar CSV
@@ -639,6 +737,10 @@ const App: React.FC = () => {
             </div>
           )}
 
+          {activeTab === 'summary' && (
+            <SummaryReport receipts={receipts} />
+          )}
+
           {activeTab === 'employees' && (
             <EmployeeManager 
                 employees={employees}
@@ -656,6 +758,7 @@ const App: React.FC = () => {
               employees={employees}
               timesheets={timesheets}
               onSave={saveTimesheet}
+              onDelete={deleteTimesheet}
               userRole={userRole}
             />
           )}
